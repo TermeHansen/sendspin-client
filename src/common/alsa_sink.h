@@ -57,7 +57,7 @@ void install_quiet_audio_logging();
 
 /// @brief Plays audio directly through ALSA (libasound).
 ///
-/// Bridges the push model (PlayerRoleListener::on_audio_write) with ALSA's blocking write
+/// Bridges the push model (PlayerRoleListener::on_audio_output) with ALSA's blocking write
 /// model. write() drains the caller's buffer into the PCM in whole frames, waiting on the
 /// PCM's poll descriptors so the timeout_ms contract is honored without a ring buffer or a
 /// callback thread. Hardware volume/mute and their software fallback live in the same
@@ -73,7 +73,7 @@ public:
 
     /// @brief Writes decoded PCM audio data to the ALSA PCM.
     /// @return Number of bytes consumed; less than length only on timeout or error.
-    size_t write(uint8_t* data, size_t length, uint32_t timeout_ms);
+    size_t write(const uint8_t* data, size_t length, uint32_t timeout_ms);
 
     /// @brief Configure audio format and (re)open the ALSA PCM.
     /// @param device ALSA device string. Empty, "-1" or a plain card number (mapped to
@@ -201,7 +201,7 @@ private:
 
     /// @brief Blocking drain of data into the PCM, honoring timeout_ms.
     /// @return Number of bytes consumed; 0 only when the deadline passed or the PCM failed.
-    size_t drain_(uint8_t* data, size_t length, uint32_t timeout_ms);
+    size_t drain_(const uint8_t* data, size_t length, uint32_t timeout_ms);
 
     /// @brief Wait until the PCM has space again or the deadline passes.
     /// @return true if space may be available, false on timeout/error (caller re-checks).
@@ -224,7 +224,7 @@ private:
 
     // Serializes configure()/stop()/clear() against write() on the sync-task thread, and
     // protects the PCM handle pointer. The ALSA library is not thread-safe for concurrent
-    // calls on one handle. write() holds it while draining; the library's on_audio_write
+    // calls on one handle. write() holds it while draining; the library's on_audio_output
     // timeout (20 ms) bounds how long the main loop can wait behind it.
     std::mutex pcm_mutex_;
 

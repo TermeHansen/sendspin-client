@@ -28,3 +28,14 @@ std::string get_mac_address();
 /// @brief Get system serial number (if available)
 /// @return Serial number string or empty string if not available
 std::string get_system_serial();
+
+/// @brief Longest friendly name client/hello may carry: the dev spec's 64-byte UTF-8 cap, which
+/// sendspin-cpp applies to SendspinClientConfig::name
+inline constexpr size_t MAX_FRIENDLY_NAME_BYTES = 64;
+
+/// @brief Cut a UTF-8 string to at most max_bytes without splitting a character
+/// @param text The string to cut
+/// @param max_bytes Byte budget
+/// @return text, or its longest prefix of at most max_bytes bytes that ends on a character
+///         boundary
+std::string utf8_truncate(const std::string& text, size_t max_bytes);

@@ -148,6 +148,19 @@ std::string get_system_serial() {
     return "";
 }
 
+std::string utf8_truncate(const std::string& text, size_t max_bytes) {
+    if (text.size() <= max_bytes) {
+        return text;
+    }
+    // Back off to the start of the character straddling the cut: a continuation byte is
+    // 10xxxxxx, so walking back over those lands on its lead byte.
+    size_t cut = max_bytes;
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+        --cut;
+    }
+    return text.substr(0, cut);
+}
+
 std::string generate_client_id(const std::string& friendly_name) {
     std::string base_id;
     

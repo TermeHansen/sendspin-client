@@ -1,3 +1,24 @@
+sendspin-client (0.5.7-1) unstable; urgency=medium
+
+  * Updated sendspin-cpp from a4a9b65 (v0.9.5-50) to the v0.10.0 release,
+    16 commits. Two API changes needed code here: the persistence provider
+    now takes views (read_blob()/write_blob() over spans, replacing
+    load_blob()/save_blob()), and the player hands each write's PCM with
+    its format (on_audio_output() replacing on_audio_write()), which
+    replaces the deprecated get_current_stream_params() query. Everything
+    else was additive or deprecated-with-a-replacement, and no deprecated
+    name is left in our tree.
+  * The player now reconfigures the ALSA PCM from the format that arrives
+    with each write instead of the stream/start hint, so an in-place format
+    change is picked up. AlsaSink::write() takes const PCM, which it never
+    modified (it scales a copy).
+  * Cut FRIENDLY_NAME to the 64 bytes client/hello allows before using it,
+    so the mDNS TXT name matches what the library announces.
+  * LIVENESS_TIMEOUT's library default drops from 60 s to 30 s (three
+    maximum burst spacings); CONFIGURATION.md updated.
+
+ -- TermeHansen <terme@hansen>  Wed, 25 Nov 2026 00:00:00 +0200
+
 sendspin-client (0.5.6-1) unstable; urgency=medium
 
   * Updated sendspin-cpp from 7be2278 (v0.9.5-41) to a4a9b65 (v0.9.5-50),

@@ -151,7 +151,7 @@ bool AlsaSink::open_stream_() {
 
     snd_pcm_t* pcm = nullptr;
     // Non-blocking mode: drain_() polls with its own deadline, so a poll-ready-but-full
-    // race can never block past the on_audio_write() timeout.
+    // race can never block past the on_audio_output() timeout.
     const int err = snd_pcm_open(&pcm, device_.c_str(), SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
     if (err < 0) {
         if (err == -KERNEL_ENOTSUPP) {
@@ -202,7 +202,7 @@ void AlsaSink::close_pcm_() {
     }
 }
 
-size_t AlsaSink::write(uint8_t* data, size_t length, uint32_t timeout_ms) {
+size_t AlsaSink::write(const uint8_t* data, size_t length, uint32_t timeout_ms) {
     if (length == 0) {
         return 0;
     }
@@ -228,7 +228,7 @@ size_t AlsaSink::write(uint8_t* data, size_t length, uint32_t timeout_ms) {
     return consumed;
 }
 
-size_t AlsaSink::drain_(uint8_t* data, size_t length, uint32_t timeout_ms) {
+size_t AlsaSink::drain_(const uint8_t* data, size_t length, uint32_t timeout_ms) {
     // Callers guarantee frame-aligned pushes; if one is not, round down and drop the
     // trailing partial frame rather than queueing bytes the PCM can never accept.
     const size_t whole_bytes = length - (length % bytes_per_frame_);
