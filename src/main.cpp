@@ -740,7 +740,9 @@ int main(int argc, char* argv[]) {
         void on_stream_end() override {
             fprintf(stderr, ">>> Stream ended\n");
             this->stream_active = false;
-            this->device_open = false;
+            // The PCM stays open until the idle timeout releases it, so device_open stays true:
+            // the idle check reads it. Clearing the format is what makes the next write
+            // reconfigure the PCM.
             this->active_format = AudioFormat{};
             this->last_stream_end_time = std::chrono::steady_clock::now();
             
