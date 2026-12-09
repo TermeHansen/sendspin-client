@@ -262,9 +262,11 @@ CONNECT_URL 'wss://musicassistant.example/sendspin' needs TLS, which this build 
 ```
 
 TLS support in sendspin-cpp's host build is not upstream yet; it comes from a local patch to
-the submodule, kept in `patches/sendspin-cpp-tls.patch`. The patch is applied to the submodule
-working tree, not to a pinned commit, so `git submodule update` resets it — reapply with
-`git -C sendspin-cpp apply ../patches/sendspin-cpp-tls.patch`.
+the submodule, kept in `patches/sendspin-cpp-tls.patch`. CMake applies it automatically at
+configure time when the submodule does not already carry it, so `git submodule update` needs no
+follow-up step — the next `cmake -B build` re-applies it and prints
+`Applying TLS patch to the sendspin-cpp submodule`. Configure with
+`-DSENDSPIN_ENABLE_TLS=OFF` to skip the patch entirely for a build that only speaks `ws://`.
 
 ## 🐛 Troubleshooting
 

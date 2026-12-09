@@ -53,10 +53,11 @@ sendspin-client (0.6.0-1) unstable; urgency=medium
     hardcodes USE_TLS off, so the submodule carries a local patch
     (patches/sendspin-cpp-tls.patch) turning it into a SENDSPIN_ENABLE_TLS
     option that also publishes SENDSPIN_HAS_TLS to consumers; the patch is
-    not upstream yet. The client builds with it on by default and verifies
-    the server's certificate against the system root store, with
-    SSL_CERT_FILE to trust a private CA. libssl-dev is a new Build-Depends
-    and the packaged binary links libssl3. A build with
+    not upstream yet, and CMake applies it at configure time when the
+    submodule does not already carry it. The client builds with it on by
+    default and verifies the server's certificate against the system root
+    store, with SSL_CERT_FILE to trust a private CA. libssl-dev is a new
+    Build-Depends and the packaged binary links libssl3. A build with
     -DSENDSPIN_ENABLE_TLS=OFF keeps the startup refusal above.
 
  -- TermeHansen <terme@hansen>  Wed, 09 Dec 2026 00:00:00 +0200
