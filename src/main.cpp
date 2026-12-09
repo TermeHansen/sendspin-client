@@ -513,18 +513,26 @@ int main(int argc, char* argv[]) {
     if (connect_url.rfind("http://", 0) == 0) {
         connect_url = "ws://" + connect_url.substr(7);
     }
-    // TLS is not built into this client: sendspin-cpp's host build forces IXWebSocket's USE_TLS
-    // off (cmake/host.cmake), so a TLS URL fails at connect time with IXWebSocket's own "TLS
-    // support is not enabled on this platform". Refuse it here instead, before the banner and the
-    // mDNS advertisement come up, and name the way out.
+    // TLS is opt-in at build time: sendspin-cpp compiles IXWebSocket's TLS backend only with
+    // SENDSPIN_ENABLE_TLS=ON, and it is off by default because it costs OpenSSL as a build and
+    // runtime dependency. Without it a TLS URL fails at connect time with IXWebSocket's own "TLS
+    // support is not enabled on this platform", so refuse it here instead, before the banner and
+    // the mDNS advertisement come up, and name the way out.
+#ifndef SENDSPIN_HAS_TLS
     if (connect_url.rfind("wss://", 0) == 0 || connect_url.rfind("https://", 0) == 0) {
         fprintf(stderr,
-                "CONNECT_URL '%s' needs TLS, which this build does not have: sendspin-cpp's host "
-                "build compiles IXWebSocket without TLS support. Use a ws:// URL, or terminate "
-                "TLS in a proxy in front of the server and point CONNECT_URL at that.\n",
+                "CONNECT_URL '%s' needs TLS, which this build does not have: sendspin-cpp was "
+                "built without TLS support. Use a ws:// URL, rebuild with "
+                "-DSENDSPIN_ENABLE_TLS=ON, or terminate TLS in a proxy in front of the server and "
+                "point CONNECT_URL at that.\n",
                 connect_url.c_str());
         return 1;
     }
+#else
+    if (connect_url.rfind("https://", 0) == 0) {
+        connect_url = "wss://" + connect_url.substr(8);
+    }
+#endif
 
     // Resolve the server port before the startup banner so the printed value matches what the
     // client and the mDNS advertisement actually use.

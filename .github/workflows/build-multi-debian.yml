@@ -52,6 +52,7 @@ jobs:
             ca-certificates \
             libasound2-dev \
             libavahi-compat-libdnssd-dev \
+            libssl-dev \
             avahi-daemon
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -188,6 +189,7 @@ jobs:
                 ca-certificates \
                 libasound2-dev \
                 libavahi-compat-libdnssd-dev \
+                libssl-dev \
                 avahi-daemon
 
               dpkg-buildpackage -us -uc -b
@@ -296,6 +298,7 @@ jobs:
                 ca-certificates \
                 libasound2-dev \
                 libavahi-compat-libdnssd-dev \
+                libssl-dev \
                 avahi-daemon \
                 libatomic1
 

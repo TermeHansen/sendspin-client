@@ -2,7 +2,7 @@ Source: sendspin-client
 Section: sound
 Priority: optional
 Maintainer: TermeHansen <terme@hansen>
-Build-Depends: debhelper (>= 11), cmake (>= 3.10), libasound2-dev, libavahi-compat-libdnssd-dev
+Build-Depends: debhelper (>= 11), cmake (>= 3.10), libasound2-dev, libavahi-compat-libdnssd-dev, libssl-dev
 Standards-Version: 4.5.0
 Homepage: https://github.com/TermeHansen/sendspin-client
 

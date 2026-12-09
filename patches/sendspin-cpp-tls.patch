@@ -1,0 +1,36 @@
+diff --git a/cmake/host.cmake b/cmake/host.cmake
+index 241c694..531d4b8 100644
+--- a/cmake/host.cmake
++++ b/cmake/host.cmake
+@@ -106,7 +106,18 @@ function(sendspin_configure_host TARGET_LIB SOURCE_DIR)
+     endif()
+ 
+     # IXWebSocket (WebSocket server/client for host networking)
+-    set(USE_TLS OFF CACHE BOOL "" FORCE)
++    #
++    # TLS is opt-in: it costs OpenSSL as a build and runtime dependency, and a host that only
++    # runs ws:// should not carry it. SENDSPIN_ENABLE_TLS=ON compiles IXWebSocket's OpenSSL
++    # backend, which makes wss:// work for connect_to() and lets the server terminate TLS given
++    # a cert and key. Without it a wss:// URL fails at connect time.
++    option(SENDSPIN_ENABLE_TLS "Build IXWebSocket with TLS support (OpenSSL)" OFF)
++    if(SENDSPIN_ENABLE_TLS)
++        set(USE_TLS ON CACHE BOOL "" FORCE)
++        set(USE_OPEN_SSL ON CACHE BOOL "" FORCE)
++    else()
++        set(USE_TLS OFF CACHE BOOL "" FORCE)
++    endif()
+     set(USE_ZLIB OFF CACHE BOOL "" FORCE)
+     FetchContent_Declare(
+         IXWebSocket
+@@ -116,6 +127,11 @@ function(sendspin_configure_host TARGET_LIB SOURCE_DIR)
+     )
+     FetchContent_MakeAvailable(IXWebSocket)
+     target_link_libraries(${TARGET_LIB} PUBLIC ixwebsocket)
++    # Consumers test this rather than IXWEBSOCKET_USE_TLS, which is IXWebSocket's own name and
++    # not part of this library's interface.
++    if(SENDSPIN_ENABLE_TLS)
++        target_compile_definitions(${TARGET_LIB} PUBLIC SENDSPIN_HAS_TLS)
++    endif()
+ 
+     # Threading support (for shim implementations)
+     find_package(Threads REQUIRED)

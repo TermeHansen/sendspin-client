@@ -15,6 +15,16 @@ set(SENDSPIN_ENABLE_COLOR OFF CACHE BOOL "Disable color role" FORCE)
 set(SENDSPIN_ENABLE_ARTWORK OFF CACHE BOOL "Disable artwork role" FORCE)
 set(SENDSPIN_ENABLE_VISUALIZER OFF CACHE BOOL "Disable visualizer role" FORCE)
 
+# TLS for wss:// servers. Needs libssl-dev at build time and libssl3 at runtime; without it a
+# wss:// CONNECT_URL is refused at startup (see src/main.cpp). Opt out with
+# -DSENDSPIN_ENABLE_TLS=OFF for a build that only ever speaks ws://.
+#
+# This option does not exist upstream yet: sendspin-cpp's cmake/host.cmake hardcodes USE_TLS
+# off, so the submodule carries a local patch (patches/sendspin-cpp-tls.patch) that turns it
+# into this option and publishes SENDSPIN_HAS_TLS to consumers. Drop the patch and set this to
+# OFF once the equivalent change is upstream.
+set(SENDSPIN_ENABLE_TLS ON CACHE BOOL "Build with TLS support for wss:// servers")
+
 # Disable building examples when using as submodule
 set(BUILD_EXAMPLES OFF CACHE BOOL "Disable building sendspin-cpp examples" FORCE)
 

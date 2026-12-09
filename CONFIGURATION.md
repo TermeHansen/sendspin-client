@@ -24,7 +24,7 @@ ANOTHER_KEY = "quoted value"
 | `LIVENESS_TIMEOUT` | integer | 30 (library default) | Seconds of inbound silence before an established connection is dropped as dead (0 = disable) |
 | `RECONNECT_ON_LOSS` | boolean | true | Reconnect to `CONNECT_URL` after the liveness watchdog drops the connection. Outbound connections only; inbound (discovery) connections are left to their server. Backoff: 1 s doubling up to 30 s. |
 | `LOG_LEVEL` | string | "info" | Log level: none, error, warn, info, debug, verbose |
-| `CONNECT_URL` | string | "" (empty) | WebSocket URL to connect to (leave empty to listen). `http://` is accepted as an alias for `ws://`. `wss://` / `https://` are refused at startup: this build has no TLS support (see [TLS](#tls)). |
+| `CONNECT_URL` | string | "" (empty) | WebSocket URL to connect to (leave empty to listen). `http://` is accepted as an alias for `ws://`, and `https://` for `wss://`. TLS is built in, so `wss://` works against a server with a trusted certificate (see [TLS](#tls)). |
 | `ENABLE_MDNS` | boolean | true | Enable mDNS service advertisement |
 | `UNPAIRED_ACCESS` | boolean | false | Admit servers that have not paired. sendspin-cpp v0.9 encrypts every connection (Noise) and requires a server to pair before it may play; set true to allow unpaired servers to play (the `-a` flag). |
 | `PAIRING_PSK_HEX` | string | unset | Factory-style Pairing PSK as 64 hex characters (32 bytes). When set, it replaces the library-generated Pairing PSK on every start and is never written to the state directory; remove the key to return to the stored one. Must be drawn from a CSPRNG per device (an all-zero key or the published Sentinel PSK is refused at startup). The pairing token (`-T`) carries whichever PSK is in use. |
@@ -230,21 +230,41 @@ example when a device or mixer behaves oddly:
 SENDSPIN_AUDIO_DEBUG=1 sendspin-client -L
 ```
 
-`CONNECT_URL` also accepts `http://` as an alias for `ws://` (the banner shows the normalized
-`ws://` URL).
+`CONNECT_URL` also accepts `http://` as an alias for `ws://` and `https://` as an alias for
+`wss://` (the banner shows the normalized `ws(s)://` URL).
 
 ### TLS
 
-This build has no TLS support. sendspin-cpp's host build compiles IXWebSocket with `USE_TLS`
-off (`sendspin-cpp/cmake/host.cmake`), so a `wss://` or `https://` URL cannot be used and is
-refused at startup:
+The packaged build has TLS support, so `wss://` and `https://` work. It is on by default
+(`SENDSPIN_ENABLE_TLS` in `CMakeLists.txt`) and costs OpenSSL as a build and runtime
+dependency.
+
+Certificates are verified against the system root store, so a server with a publicly trusted
+certificate needs no configuration. `SSL_CERT_FILE` overrides the bundle, which is the way to
+trust a private CA:
+
+```bash
+SSL_CERT_FILE=/etc/ssl/private/my-ca.crt sendspin-client -u wss://musicassistant.example/sendspin
+```
+
+A certificate that fails verification is refused and logged, rather than accepted:
+
+```
+E sendspin.client_connection: WebSocket error on connection to wss://...: OpenSSL failed -
+error:0A000086:SSL routines::certificate verify failed
+```
+
+A build made with `-DSENDSPIN_ENABLE_TLS=OFF` has no TLS at all and refuses those URLs at
+startup:
 
 ```
 CONNECT_URL 'wss://musicassistant.example/sendspin' needs TLS, which this build does not have: ...
 ```
 
-Use a `ws://` URL instead. To reach a server over TLS, terminate it in a proxy in front of that
-server and point `CONNECT_URL` at the proxy's plaintext `ws://` listener.
+TLS support in sendspin-cpp's host build is not upstream yet; it comes from a local patch to
+the submodule, kept in `patches/sendspin-cpp-tls.patch`. The patch is applied to the submodule
+working tree, not to a pinned commit, so `git submodule update` resets it — reapply with
+`git -C sendspin-cpp apply ../patches/sendspin-cpp-tls.patch`.
 
 ## 🐛 Troubleshooting
 
