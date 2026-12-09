@@ -58,7 +58,9 @@
 #include <fcntl.h>
 #include <fstream>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>  // for access()
 #include <thread>
@@ -127,7 +129,7 @@ private:
 // File-backed SendspinPersistenceProvider.
 //
 // sendspin-cpp v0.9.0 derives the client identity from a static X25519 keypair and stores
-// pairing records through an opaque byte store: load_blob()/save_blob()/commit() keyed by the
+// pairing records through an opaque byte store: read_blob()/write_blob()/commit() keyed by the
 // fixed keys in sendspin/persistence_keys.h. The library owns all serialization; this provider
 // only stores bytes, one file per key. Without it the keypair is regenerated every boot, so
 // pairing and server preference would not survive a restart.
@@ -137,20 +139,26 @@ class HostPersistenceProvider : public SendspinPersistenceProvider {
 public:
     explicit HostPersistenceProvider(std::string dir) : dir_(std::move(dir)) {}
 
-    std::optional<std::vector<uint8_t>> load_blob(const std::string& key) override {
-        std::ifstream in(path_for(key), std::ios::binary);
+    std::optional<size_t> read_blob(std::string_view key, std::span<uint8_t> out) override {
+        std::ifstream in(path_for(key), std::ios::binary | std::ios::ate);
         if (!in) {
             return std::nullopt;
         }
-        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
-                                   std::istreambuf_iterator<char>());
-        if (!in.good() && !in.eof()) {
+        const std::streamoff size = in.tellg();
+        if (size < 0 || static_cast<size_t>(size) > out.size()) {
             return std::nullopt;
         }
-        return bytes;
+        in.seekg(0, std::ios::beg);
+        if (size > 0 &&
+            !in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(size))) {
+            return std::nullopt;
+        }
+        return static_cast<size_t>(size);
     }
 
-    bool save_blob(const std::string& key, const uint8_t* data, size_t len) override {
+    bool write_blob(std::string_view key, std::span<const uint8_t> data) override {
+        const uint8_t* const bytes = data.data();
+        const size_t len = data.size();
         // Keys are library-owned identifiers ([a-z0-9_]); reject anything path-like defensively.
         if (key.empty() || key.find('/') != std::string::npos || key.find("..") != std::string::npos) {
             return false;
@@ -182,7 +190,7 @@ public:
             }
             size_t written = 0;
             while (written < len) {
-                const ssize_t n = ::write(fd, data + written, len - written);
+                const ssize_t n = ::write(fd, bytes + written, len - written);
                 if (n < 0) {
                     if (errno == EINTR) {
                         continue;
@@ -211,18 +219,18 @@ public:
         return true;
     }
 
-    // Writes are durable when save_blob() returns, so nothing is pending here.
+    // Writes are durable when write_blob() returns, so nothing is pending here.
     bool commit() override { return true; }
 
     const std::string& dir() const { return dir_; }
 
-    /// @brief True if any save_blob() call has failed. The caller checks this after start() to
+    /// @brief True if any write_blob() call has failed. The caller checks this after start() to
     /// warn when the identity could not be persisted, rather than probing the directory with
     /// access(), which cannot tell an unwritable directory from a failed write.
     bool save_failed() const { return save_failed_; }
 
 private:
-    std::string path_for(const std::string& key) const { return dir_ + "/" + key; }
+    std::string path_for(std::string_view key) const { return dir_ + "/" + std::string(key); }
 
     void note_failure() { this->save_failed_ = true; }
 
@@ -269,6 +277,7 @@ static void print_usage(const char* prog) {
     fprintf(stderr, "  -L            List available audio devices and exit\n");
     fprintf(stderr, "  -d DEVICE     Select audio device by index (use -L to list devices)\n");
     fprintf(stderr, "  -m MIXER      Use ALSA hardware mixer for volume control (format: card:control, e.g., \"1:Digital\")\n");
+    fprintf(stderr, "                Curve from ALSA_MIXER_CURVE in the config: spec (default), cubic\n");
     fprintf(stderr, "  -c FILE       Use configuration file (default: /etc/sendspin-client/sendspin-client.conf)\n");
     fprintf(stderr, "  -t SECONDS    Idle timeout in seconds before releasing audio device (0 = disable, default)\n");
     fprintf(stderr, "  -a            Allow unpaired servers to play (default: off; they must pair first)\n");
@@ -347,10 +356,11 @@ int main(int argc, char* argv[]) {
     std::string audio_device;  // ALSA device string, card number, or empty for default
     bool list_devices = false;
     std::string alsa_mixer_spec;
+    std::string alsa_mixer_curve = "spec";  // ALSA_MIXER_CURVE: spec | cubic
     std::string config_file;
     int idle_timeout_s = 0;
     int server_port_arg = -1;
-    int liveness_timeout_s = -1;  // -1 = library default (derived from burst settings, 60 s)
+    int liveness_timeout_s = -1;  // -1 = library default (three burst intervals, 30 s)
     bool reconnect_on_loss = true;  // Reconnect an outbound (-u) connection after liveness loss
     int enable_mdns_cli = -1;  // -1 = unset; config file or default decides
     int unpaired_access_cli = -1;  // -1 = unset; config file or default (off) decides
@@ -435,6 +445,10 @@ int main(int argc, char* argv[]) {
                 alsa_mixer_spec = config_parser.get_string("ALSA_MIXER_SPEC");
             }
 
+            if (config_parser.has_key("ALSA_MIXER_CURVE")) {
+                alsa_mixer_curve = config_parser.get_string("ALSA_MIXER_CURVE", "spec");
+            }
+
             if (idle_timeout_s == 0 && config_parser.has_key("IDLE_TIMEOUT")) {
                 idle_timeout_s = config_parser.get_int("IDLE_TIMEOUT", 0);
             }
@@ -484,14 +498,32 @@ int main(int argc, char* argv[]) {
         // Use command-line argument if provided
         friendly_name = argv[optind];
     }
+    // client/hello caps the name at 64 bytes of UTF-8 and sendspin-cpp cuts a longer one itself.
+    // Cut it here instead, so the mDNS TXT `name` below advertises the same string the library
+    // announces rather than a longer one the server never sees.
+    if (friendly_name.size() > MAX_FRIENDLY_NAME_BYTES) {
+        friendly_name = utf8_truncate(friendly_name, MAX_FRIENDLY_NAME_BYTES);
+        fprintf(stderr, "Warning: FRIENDLY_NAME longer than %zu bytes; using \"%s\"\n",
+                MAX_FRIENDLY_NAME_BYTES, friendly_name.c_str());
+    }
 
-    // Accept http(s):// as aliases for ws(s)://: the WebSocket upgrade is the same request, and
-    // a URL copied from a browser address bar or documentation written with http:// keeps
-    // working. IXWebSocket would otherwise refuse the scheme and the client would sit idle.
+    // Accept http:// as an alias for ws://: the WebSocket upgrade is the same request, and a URL
+    // copied from a browser address bar or documentation written with http:// keeps working.
+    // IXWebSocket would otherwise refuse the scheme and the client would sit idle.
     if (connect_url.rfind("http://", 0) == 0) {
         connect_url = "ws://" + connect_url.substr(7);
-    } else if (connect_url.rfind("https://", 0) == 0) {
-        connect_url = "wss://" + connect_url.substr(8);
+    }
+    // TLS is not built into this client: sendspin-cpp's host build forces IXWebSocket's USE_TLS
+    // off (cmake/host.cmake), so a TLS URL fails at connect time with IXWebSocket's own "TLS
+    // support is not enabled on this platform". Refuse it here instead, before the banner and the
+    // mDNS advertisement come up, and name the way out.
+    if (connect_url.rfind("wss://", 0) == 0 || connect_url.rfind("https://", 0) == 0) {
+        fprintf(stderr,
+                "CONNECT_URL '%s' needs TLS, which this build does not have: sendspin-cpp's host "
+                "build compiles IXWebSocket without TLS support. Use a ws:// URL, or terminate "
+                "TLS in a proxy in front of the server and point CONNECT_URL at that.\n",
+                connect_url.c_str());
+        return 1;
     }
 
     // Resolve the server port before the startup banner so the printed value matches what the
@@ -499,6 +531,17 @@ int main(int argc, char* argv[]) {
     if (server_port_arg > 0) {
         server_port = static_cast<uint16_t>(server_port_arg);
     }
+
+    // Resolve the mixer curve name once, so an unknown value warns here rather than silently
+    // falling back to the default at the point of use.
+    MixerCurve mixer_curve = MixerCurve::kSpec;
+    if (!parse_mixer_curve(alsa_mixer_curve, mixer_curve)) {
+        fprintf(stderr, "Warning: unknown ALSA_MIXER_CURVE '%s', using 'spec' (spec|cubic)\n",
+                alsa_mixer_curve.c_str());
+        mixer_curve = MixerCurve::kSpec;
+    }
+    // Report the resolved name, not the raw config string, so a rejected value is visible.
+    const char* mixer_curve_name = mixer_curve == MixerCurve::kCubic ? "cubic" : "spec";
 
     // --- STARTUP LOGGING BLOCK ---
     fprintf(stderr, "\n");
@@ -511,9 +554,12 @@ int main(int argc, char* argv[]) {
     fprintf(stderr, "  Friendly Name : %s\n", friendly_name.c_str());
     fprintf(stderr, "  Audio Device  : %s\n", audio_device.empty() ? "default" : audio_device.c_str());
     fprintf(stderr, "  ALSA Mixer    : %s\n", alsa_mixer_spec.empty() ? "None" : alsa_mixer_spec.c_str());
+    if (!alsa_mixer_spec.empty()) {
+        fprintf(stderr, "  Mixer Curve   : %s\n", mixer_curve_name);
+    }
     fprintf(stderr, "  Connect URL   : %s\n", connect_url.empty() ? "Listen Mode (Server)" : connect_url.c_str());
     fprintf(stderr, "  Idle Timeout  : %s\n", idle_timeout_s == 0 ? "inaktiv" : (std::to_string(idle_timeout_s) + " seconds").c_str());
-    fprintf(stderr, "  Liveness      : %s\n", liveness_timeout_s < 0 ? "default (60 s)" : (liveness_timeout_s == 0 ? "disabled" : (std::to_string(liveness_timeout_s) + " seconds").c_str()));
+    fprintf(stderr, "  Liveness      : %s\n", liveness_timeout_s < 0 ? "default (30 s)" : (liveness_timeout_s == 0 ? "disabled" : (std::to_string(liveness_timeout_s) + " seconds").c_str()));
     fprintf(stderr, "  Reconnect     : %s\n", reconnect_on_loss ? "on" : "off");
     fprintf(stderr, "  Server Port   : %u\n", server_port);
     fprintf(stderr, "  mDNS          : %s\n", enable_mdns_cli == 0 ? "off" : "on");
@@ -549,7 +595,8 @@ int main(int argc, char* argv[]) {
 
     if (liveness_timeout_s >= 0) {
         // Liveness watchdog: drop an established connection after this many seconds of inbound
-        // silence (0 disables). The library default is derived from the burst settings (60 s).
+        // silence (0 disables). The library default is three times its maximum burst spacing
+        // (30 s), which tolerates two consecutive unanswered time bursts.
         config.liveness_timeout_ms = static_cast<int64_t>(liveness_timeout_s) * 1000;
     }
 
@@ -577,10 +624,11 @@ int main(int argc, char* argv[]) {
     // Create audio output and client
     AlsaSink audio_sink;
     if (!alsa_mixer_spec.empty()) {
+        audio_sink.set_mixer_curve(mixer_curve);
         audio_sink.set_alsa_mixer_spec(alsa_mixer_spec);
 
         // Try to read and display current hardware volume
-        int current_volume = AlsaSink::get_alsa_volume(alsa_mixer_spec);
+        int current_volume = AlsaSink::get_alsa_volume(alsa_mixer_spec, mixer_curve);
         if (current_volume >= 0) {
             fprintf(stderr, "ALSA mixer '%s' current volume: %d%%\n", alsa_mixer_spec.c_str(), current_volume);
         }
@@ -642,7 +690,7 @@ int main(int argc, char* argv[]) {
     
     // Set initial volume and mute to match hardware mixer if using ALSA control
     if (!alsa_mixer_spec.empty()) {
-        int current_volume = AlsaSink::get_alsa_volume(alsa_mixer_spec);
+        int current_volume = AlsaSink::get_alsa_volume(alsa_mixer_spec, mixer_curve);
         if (current_volume >= 0) {
             player.update_volume(static_cast<uint8_t>(current_volume));
         }
@@ -651,13 +699,17 @@ int main(int argc, char* argv[]) {
         player.update_muted(current_mute);
     }
     
-    auto& metadata = client.add_metadata();
+    // The listener below prints only the title and artist, so the other text fields are dropped
+    // at the source and cost no storage.
+    auto& metadata =
+        client.add_metadata({.album_artist = false, .album = false, .artwork_url = false});
 
     // --- Listener implementations ---
 
     struct BasicPlayerListener : PlayerRoleListener {
         bool stream_active{false};
         bool device_open{false};
+        AudioFormat active_format{};  ///< Format the PCM was last configured for
         std::chrono::steady_clock::time_point last_stream_end_time{std::chrono::steady_clock::now()};
         int idle_timeout_s{0};
 
@@ -667,19 +719,29 @@ int main(int argc, char* argv[]) {
         BasicPlayerListener(AlsaSink& s, PlayerRole& p, std::string device, int timeout_s)
             : idle_timeout_s(timeout_s), sink(s), player(p), audio_device(std::move(device)) {}
 
-        size_t on_audio_write(uint8_t* data, size_t length, uint32_t timeout_ms) override {
-            return sink.write(data, length, timeout_ms);
+        size_t on_audio_output(std::span<const uint8_t> pcm, const AudioFormat& format,
+                               uint32_t timeout_ms) override {
+            // The format comes with every write, so a mid-stream format change reconfigures the
+            // PCM here rather than relying on the stream/start hint.
+            if (!this->device_open || format != this->active_format) {
+                if (!sink.configure(format.sample_rate, format.channels, format.bits_per_sample,
+                                    audio_device)) {
+                    return 0;
+                }
+                this->active_format = format;
+                this->device_open = true;
+            }
+            return sink.write(pcm.data(), pcm.size(), timeout_ms);
         }
 
         void on_stream_start() override {
             fprintf(stderr, ">>> Stream started\n");
             this->stream_active = true;
-            this->device_open = true;
-            auto& params = player.get_current_stream_params();
-            if (params.sample_rate.has_value() && params.channels.has_value() &&
-                params.bit_depth.has_value()) {
-                sink.configure(*params.sample_rate, *params.channels, *params.bit_depth,
-                               audio_device);
+            // The stream's announced format is only a hint for the log: the PCM's real format
+            // arrives with each write and reconfigures the PCM there.
+            if (const auto info = player.stream_info()) {
+                fprintf(stderr, ">>> Stream format: %u Hz, %u ch, %u bit\n", info->sample_rate,
+                        info->channels, info->bit_depth);
             } else {
                 fprintf(stderr, ">>> Stream params not yet available for ALSA\n");
             }
@@ -688,6 +750,10 @@ int main(int argc, char* argv[]) {
         void on_stream_end() override {
             fprintf(stderr, ">>> Stream ended\n");
             this->stream_active = false;
+            // The PCM stays open until the idle timeout releases it, so device_open stays true:
+            // the idle check reads it. Clearing the format is what makes the next write
+            // reconfigure the PCM.
+            this->active_format = AudioFormat{};
             this->last_stream_end_time = std::chrono::steady_clock::now();
             
             if (this->idle_timeout_s > 0) {
@@ -702,10 +768,11 @@ int main(int argc, char* argv[]) {
     };
 
     struct BasicMetadataListener : MetadataRoleListener {
-        void on_metadata(const ServerMetadataStateObject& md) override {
+        void on_track_metadata(const TrackMetadata& md) override {
             if (md.title.has_value()) {
-                fprintf(stderr, ">>> Metadata: %s - %s\n",
-                        md.artist.value_or("Unknown").c_str(), md.title->c_str());
+                const std::string_view artist = md.artist.value_or("Unknown");
+                fprintf(stderr, ">>> Metadata: %.*s - %.*s\n", static_cast<int>(artist.size()),
+                        artist.data(), static_cast<int>(md.title->size()), md.title->data());
             }
         }
     };
@@ -722,9 +789,28 @@ int main(int argc, char* argv[]) {
         bool is_network_ready() override { return true; }
     };
 
+    // Last values pushed into the sink, so the periodic sync below only acts on a real change.
+    uint8_t last_volume = player.get_volume();
+    bool last_muted = player.get_muted();
+
     BasicPlayerListener player_listener(audio_sink, player, audio_device, idle_timeout_s);
     audio_sink.on_frames_played = [&player](uint32_t frames, int64_t timestamp) {
         player.notify_audio_played(frames, timestamp);
+    };
+    // The player compares the timestamp above against its own clock, which reads
+    // CLOCK_MONOTONIC_RAW on Linux. steady_clock is CLOCK_MONOTONIC, which a time daemon
+    // slews, so stamping the sink with steady_clock leaves a growing offset that reads as a
+    // loss of sync. now_us() is the clock the library measures against.
+    audio_sink.clock_us = []() { return SendspinClient::now_us(); };
+    // A hardware mixer turned by hand reaches the server through the player's own state, so a
+    // controller keeps showing the real level. The sink already applied it; this only reports.
+    // last_volume/last_muted move with it, so the periodic sync does not write the value back.
+    audio_sink.on_local_volume_changed = [&player, &last_volume, &last_muted](uint8_t volume,
+                                                                             bool muted) {
+        player.update_volume(volume);
+        player.update_muted(muted);
+        last_volume = volume;
+        last_muted = muted;
     };
     BasicMetadataListener metadata_listener;
     BasicClientListener client_listener;
@@ -760,8 +846,8 @@ int main(int argc, char* argv[]) {
     fprintf(stderr, "Client ID: %s\n", client.client_id().c_str());
     // The pairing token carries the client identity and the Pairing PSK; a server operator
     // enters it to pair with this client. Stable for the lifetime of the PSK.
-    if (auto token = client.pairing_token()) {
-        fprintf(stderr, "Pairing token: %s\n", token->c_str());
+    if (const auto token = client.client_pairing_token()) {
+        fprintf(stderr, "Pairing token: %.*s\n", static_cast<int>(token->size()), token->data());
     }
     if (persistence_provider.save_failed()) {
         fprintf(stderr,
@@ -801,11 +887,11 @@ int main(int argc, char* argv[]) {
 
     // Main loop
     int tick = 0;
-    uint8_t last_volume = player.get_volume();
-    bool last_muted = player.get_muted();
     while (running.load()) {
         client.loop();
         reconnect.tick(client);
+        // Watch the hardware mixer for a change made outside this process, and step any ramp.
+        audio_sink.poll();
         // Sync audio sink volume periodically (catches all volume change sources)
         if (++tick % 25 == 0) {
             uint8_t current_volume = player.get_volume();

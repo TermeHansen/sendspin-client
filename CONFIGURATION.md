@@ -18,12 +18,13 @@ ANOTHER_KEY = "quoted value"
 |--------|------|---------|-------------|
 | `FRIENDLY_NAME` | string | "SendSpin Client" | Friendly name shown to other devices |
 | `AUDIO_DEVICE` | string | "default" | ALSA device string to use (`plughw:1,0`, `hw:0,0`, ...). A plain number N selects card N device 0 (`plughw:N,0`) for compatibility with older configs. |
-| `ALSA_MIXER_SPEC` | string | "" (empty) | ALSA mixer specification (format: "card:control") |
+| `ALSA_MIXER_SPEC` | string | "" (empty) | ALSA mixer specification (format: "card:control"). Drives that hardware control for volume and mute instead of scaling the stream in software; the value is mapped over the control's dB range on the configured curve, and a change made outside the client (alsamixer, `amixer`, a hardware knob) is reported to the server. Volume 0 silences the stream even when the control's floor is not silent; a control that cannot be opened or set falls back to software gain. |
+| `ALSA_MIXER_CURVE` | string | "spec" | How volume maps onto the mixer's dB range. `spec` (default): the spec's perceived-loudness curve, amplitude `(v/100)^1.5` = 30·log10 dB below max. `cubic`: amplitude `(v/100)^3`, the steeper curve Snapcast uses for hardware volume; its inverse `100·10^(dB/60)` is the position alsamixer gives the same control, so the two sliders track each other. Only used when `ALSA_MIXER_SPEC` is set. |
 | `IDLE_TIMEOUT` | integer | 0 (disabled) | Idle timeout in seconds before releasing the audio device |
-| `LIVENESS_TIMEOUT` | integer | 60 (library default) | Seconds of inbound silence before an established connection is dropped as dead (0 = disable) |
+| `LIVENESS_TIMEOUT` | integer | 30 (library default) | Seconds of inbound silence before an established connection is dropped as dead (0 = disable) |
 | `RECONNECT_ON_LOSS` | boolean | true | Reconnect to `CONNECT_URL` after the liveness watchdog drops the connection. Outbound connections only; inbound (discovery) connections are left to their server. Backoff: 1 s doubling up to 30 s. |
 | `LOG_LEVEL` | string | "info" | Log level: none, error, warn, info, debug, verbose |
-| `CONNECT_URL` | string | "" (empty) | WebSocket URL to connect to (leave empty to listen). `http://` / `https://` are accepted as aliases for `ws://` / `wss://`. |
+| `CONNECT_URL` | string | "" (empty) | WebSocket URL to connect to (leave empty to listen). `http://` is accepted as an alias for `ws://`. `wss://` / `https://` are refused at startup: this build has no TLS support (see [TLS](#tls)). |
 | `ENABLE_MDNS` | boolean | true | Enable mDNS service advertisement |
 | `UNPAIRED_ACCESS` | boolean | false | Admit servers that have not paired. sendspin-cpp v0.9 encrypts every connection (Noise) and requires a server to pair before it may play; set true to allow unpaired servers to play (the `-a` flag). |
 | `PAIRING_PSK_HEX` | string | unset | Factory-style Pairing PSK as 64 hex characters (32 bytes). When set, it replaces the library-generated Pairing PSK on every start and is never written to the state directory; remove the key to return to the stored one. Must be drawn from a CSPRNG per device (an all-zero key or the published Sentinel PSK is refused at startup). The pairing token (`-T`) carries whichever PSK is in use. |
@@ -229,8 +230,21 @@ example when a device or mixer behaves oddly:
 SENDSPIN_AUDIO_DEBUG=1 sendspin-client -L
 ```
 
-`CONNECT_URL` also accepts `http://` and `https://` as aliases for `ws://` and `wss://` (the
-banner shows the normalized `ws(s)://` URL).
+`CONNECT_URL` also accepts `http://` as an alias for `ws://` (the banner shows the normalized
+`ws://` URL).
+
+### TLS
+
+This build has no TLS support. sendspin-cpp's host build compiles IXWebSocket with `USE_TLS`
+off (`sendspin-cpp/cmake/host.cmake`), so a `wss://` or `https://` URL cannot be used and is
+refused at startup:
+
+```
+CONNECT_URL 'wss://musicassistant.example/sendspin' needs TLS, which this build does not have: ...
+```
+
+Use a `ws://` URL instead. To reach a server over TLS, terminate it in a proxy in front of that
+server and point `CONNECT_URL` at the proxy's plaintext `ws://` listener.
 
 ## 🐛 Troubleshooting
 
