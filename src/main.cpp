@@ -507,13 +507,23 @@ int main(int argc, char* argv[]) {
                 MAX_FRIENDLY_NAME_BYTES, friendly_name.c_str());
     }
 
-    // Accept http(s):// as aliases for ws(s)://: the WebSocket upgrade is the same request, and
-    // a URL copied from a browser address bar or documentation written with http:// keeps
-    // working. IXWebSocket would otherwise refuse the scheme and the client would sit idle.
+    // Accept http:// as an alias for ws://: the WebSocket upgrade is the same request, and a URL
+    // copied from a browser address bar or documentation written with http:// keeps working.
+    // IXWebSocket would otherwise refuse the scheme and the client would sit idle.
     if (connect_url.rfind("http://", 0) == 0) {
         connect_url = "ws://" + connect_url.substr(7);
-    } else if (connect_url.rfind("https://", 0) == 0) {
-        connect_url = "wss://" + connect_url.substr(8);
+    }
+    // TLS is not built into this client: sendspin-cpp's host build forces IXWebSocket's USE_TLS
+    // off (cmake/host.cmake), so a TLS URL fails at connect time with IXWebSocket's own "TLS
+    // support is not enabled on this platform". Refuse it here instead, before the banner and the
+    // mDNS advertisement come up, and name the way out.
+    if (connect_url.rfind("wss://", 0) == 0 || connect_url.rfind("https://", 0) == 0) {
+        fprintf(stderr,
+                "CONNECT_URL '%s' needs TLS, which this build does not have: sendspin-cpp's host "
+                "build compiles IXWebSocket without TLS support. Use a ws:// URL, or terminate "
+                "TLS in a proxy in front of the server and point CONNECT_URL at that.\n",
+                connect_url.c_str());
+        return 1;
     }
 
     // Resolve the server port before the startup banner so the printed value matches what the

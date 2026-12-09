@@ -16,6 +16,11 @@ sendspin-client (0.5.7-1) unstable; urgency=medium
     so the mDNS TXT name matches what the library announces.
   * LIVENESS_TIMEOUT's library default drops from 60 s to 30 s (three
     maximum burst spacings); CONFIGURATION.md updated.
+  * Refuse a wss:// or https:// CONNECT_URL at startup instead of failing at
+    connect time. sendspin-cpp's host build compiles IXWebSocket with TLS
+    off, so those schemes never worked; the client used to advertise them as
+    accepted aliases. CONFIGURATION.md now says so and points at terminating
+    TLS in a proxy in front of the server.
 
  -- TermeHansen <terme@hansen>  Wed, 25 Nov 2026 00:00:00 +0200
 
