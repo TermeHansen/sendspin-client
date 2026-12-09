@@ -1,89 +1,56 @@
-sendspin-client (0.5.7-1) unstable; urgency=medium
+sendspin-client (0.6.0-1) unstable; urgency=medium
 
-  * Updated sendspin-cpp from a4a9b65 (v0.9.5-50) to the v0.10.0 release,
-    16 commits. Two API changes needed code here: the persistence provider
-    now takes views (read_blob()/write_blob() over spans, replacing
-    load_blob()/save_blob()), and the player hands each write's PCM with
-    its format (on_audio_output() replacing on_audio_write()), which
-    replaces the deprecated get_current_stream_params() query. Everything
-    else was additive or deprecated-with-a-replacement, and no deprecated
-    name is left in our tree.
-  * The player now reconfigures the ALSA PCM from the format that arrives
-    with each write instead of the stream/start hint, so an in-place format
-    change is picked up. AlsaSink::write() takes const PCM, which it never
-    modified (it scales a copy).
-  * Cut FRIENDLY_NAME to the 64 bytes client/hello allows before using it,
-    so the mDNS TXT name matches what the library announces.
-  * LIVENESS_TIMEOUT's library default drops from 60 s to 30 s (three
-    maximum burst spacings); CONFIGURATION.md updated.
+  * Updated sendspin-cpp from v0.9.4 to v0.10.0, 68 commits. The
+    allocation-model series (#225-#255) removes most heap allocations on the
+    connection, pairing and first-frame paths; group/update and metadata text
+    are held inline and handed to consumers as string_view instead of copied
+    std::string (#256, #258, #260, #261); a burst's receive work is kept out
+    of the periodic yield windows (#265); and a late chunk is discarded
+    undecoded only when it is later than its own length, so a chunk with a
+    playable remainder keeps it (#243). Fixes the player's stale
+    stream/start-acknowledgement deadlock (#212), serializes outbound JSON
+    straight into the Noise send buffer (#222), and answers unauthorized when
+    unpaired access would not make an activation admissible (#251). The
+    renames are the deprecated-with-removal-in-v0.11.0 set, all migrated here
+    so no deprecated name is left in our tree: ServerMetadataStateObject ->
+    TrackMetadata with on_metadata() -> on_track_metadata(), GroupUpdateObject
+    -> GroupState with on_group_update() -> on_group_state(),
+    ServerInformationObject -> ServerInformation, the on_pairing_* callbacks
+    to on_pairing_attempt()/on_paired()/on_pairing_aborted(),
+    on_display_pairing_code() -> on_pairing_code(), pairing_token() ->
+    client_pairing_token(), and the persistence provider's load_blob()/
+    save_blob() -> read_blob()/write_blob(). The player now hands each write's
+    PCM with its format (on_audio_output() replacing on_audio_write()), which
+    replaces the deprecated get_current_stream_params() query.
+  * Add ALSA_MIXER_CURVE to choose how volume maps onto a hardware mixer's
+    dB range: spec (default) or cubic. The cubic curve's inverse is
+    alsamixer's own slider position, so the two track each other on a
+    hardware mixer. Also repair the dB floor of a control that reports its
+    mute step as the range minimum, which had left the cubic curve's ramp
+    inactive and the removed linear curve silent below 100%. ALSA_MIXER_SPEC
+    now drives a hardware control for volume and mute instead of scaling the
+    stream in software, reports a change made outside the client (alsamixer,
+    amixer, a hardware knob) to the server, silences the stream at volume 0
+    even where the control's floor is not silent, and falls back to software
+    gain when the control cannot be opened or set.
+  * The player reconfigures the ALSA PCM from the format that arrives with
+    each write instead of the stream/start hint, so an in-place format change
+    is picked up. AlsaSink::write() takes const PCM, which it never modified
+    (it scales a copy).
+  * Stamp played-frame timestamps on the library's clock. The player compares
+    them against CLOCK_MONOTONIC_RAW, which a time daemon does not slew, so
+    steady_clock stamps left a growing offset that read as a loss of sync.
+  * Cut FRIENDLY_NAME to the 64 bytes client/hello allows before using it, so
+    the mDNS TXT name matches what the library announces.
+  * LIVENESS_TIMEOUT's library default drops from 60 s to 30 s (three maximum
+    burst spacings); CONFIGURATION.md updated.
   * Refuse a wss:// or https:// CONNECT_URL at startup instead of failing at
     connect time. sendspin-cpp's host build compiles IXWebSocket with TLS
     off, so those schemes never worked; the client used to advertise them as
     accepted aliases. CONFIGURATION.md now says so and points at terminating
     TLS in a proxy in front of the server.
 
- -- TermeHansen <terme@hansen>  Wed, 25 Nov 2026 00:00:00 +0200
-
-sendspin-client (0.5.6-1) unstable; urgency=medium
-
-  * Updated sendspin-cpp from 7be2278 (v0.9.5-41) to a4a9b65 (v0.9.5-50),
-    nine commits: group/update and metadata text are now held inline in fixed
-    blocks and handed to consumers as string_view instead of copied std::string
-    (#256, #258, #260, #261), a non-conforming group_id is normalized to
-    base64url of its SHA-256 (#256), a late chunk is discarded undecoded only
-    when it is later than its own length so its playable remainder survives
-    (#243), and a burst's receive work is kept out of the periodic yield
-    windows (#265). The renames are the deprecated-with-removal-in-v0.11.0 set:
-    ServerMetadataStateObject -> TrackMetadata with on_metadata() ->
-    on_track_metadata(), GroupUpdateObject -> GroupState with on_group_update()
-    -> on_group_state(), ServerInformationObject -> ServerInformation, the
-    on_pairing_* callbacks to on_pairing_attempt()/on_paired()/
-    on_pairing_aborted(), on_display_pairing_code() -> on_pairing_code(), and
-    pairing_token() -> client_pairing_token(). The client used on_metadata()
-    and pairing_token() and now uses their replacements, and it drops the
-    metadata text fields it never displays via the new MetadataRoleConfig.
-
- -- TermeHansen <terme@hansen>  Mon, 16 Nov 2026 00:00:00 +0200
-
-sendspin-client (0.5.5-1) unstable; urgency=medium
-
-  * Updated sendspin-cpp from 3a6e3107 (v0.9.5-9) to 7be2278 (v0.9.5-41),
-    32 commits: the allocation-model series (#225-#255) removes most heap
-    allocations on the connection, pairing and first-frame paths, and
-    fixes the reject reason when unpaired access cannot make an
-    activation admissible (#251). API changes: the
-    on_trust_changed() callback and ConnectionTrust type are removed in
-    favour of is_paired() (#234), and client/hello can advertise
-    application-specific roles (#218). The client used none of
-    the removed surface; the reconnect test's msg1 helper now takes
-    string_view because SENTINEL_PSK_ID became a compile-time constant.
-
- -- TermeHansen <terme@hansen>  Sun, 08 Nov 2026 00:00:00 +0200
-
-sendspin-client (0.5.4-1) unstable; urgency=medium
-
-  * Updated sendspin-cpp from 90cbd808 (v0.9.5-2) to 3a6e3107 (v0.9.5-9).
-    The player no longer deadlocks when a stale stream/start acknowledgement
-    lands mid-wait (#212), and outbound JSON is serialized straight into the
-    Noise send buffer (#222). The deprecated pairing_window_supported config
-    field is removed (#216); the client never set it. The source role gains a
-    FLAC codec (#221), which the client does not use. No application code
-    change was needed.
-
- -- TermeHansen <terme@hansen>  Mon, 02 Nov 2026 00:00:00 +0200
-
-sendspin-client (0.5.3-1) unstable; urgency=medium
-
-  * Updated sendspin-cpp from v0.9.4 to 90cbd808 (v0.9.5-2). Adds
-    set_volume_adjustable()/set_mute_adjustable() on PlayerRole and the
-    matching config fields; no behavioural change the client relies on,
-    and no application code change was needed.
-  * Add ALSA_MIXER_CURVE to choose how volume maps onto a hardware mixer's
-    dB range: spec (default) or cubic. Also repair the dB floor of a control
-    that reports its mute step as the range minimum, which had left the cubic
-    curve's ramp inactive and the removed linear curve silent below 100%.
-
- -- TermeHansen <terme@hansen>  Mon, 27 Oct 2026 00:00:00 +0200
+ -- TermeHansen <terme@hansen>  Wed, 09 Dec 2026 00:00:00 +0200
 
 sendspin-client (0.5.2-1) unstable; urgency=medium
 
