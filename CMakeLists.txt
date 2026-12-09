@@ -15,8 +15,65 @@ set(SENDSPIN_ENABLE_COLOR OFF CACHE BOOL "Disable color role" FORCE)
 set(SENDSPIN_ENABLE_ARTWORK OFF CACHE BOOL "Disable artwork role" FORCE)
 set(SENDSPIN_ENABLE_VISUALIZER OFF CACHE BOOL "Disable visualizer role" FORCE)
 
+# TLS for wss:// servers. Needs libssl-dev at build time and libssl3 at runtime; without it a
+# wss:// CONNECT_URL is refused at startup (see src/main.cpp). Opt out with
+# -DSENDSPIN_ENABLE_TLS=OFF for a build that only ever speaks ws://.
+#
+# This option does not exist upstream yet: sendspin-cpp's cmake/host.cmake hardcodes USE_TLS
+# off, so the submodule carries a local patch (patches/sendspin-cpp-tls.patch) that turns it
+# into this option and publishes SENDSPIN_HAS_TLS to consumers. The block below applies that
+# patch when it is missing. Drop the patch and set this to OFF once the change is upstream.
+set(SENDSPIN_ENABLE_TLS ON CACHE BOOL "Build with TLS support for wss:// servers")
+
 # Disable building examples when using as submodule
 set(BUILD_EXAMPLES OFF CACHE BOOL "Disable building sendspin-cpp examples" FORCE)
+
+# Apply the TLS patch to the submodule when it is not already in place.
+#
+# The patch is a working-tree edit, so a fresh clone or `git submodule update` resets it and the
+# build would silently come out without TLS while SENDSPIN_ENABLE_TLS reads ON. Check for the
+# option the patch introduces and apply it when absent. Idempotent: a tree that already carries
+# the patch is left alone, so a checkout that was patched by hand keeps working.
+#
+# git is required only for this step, and only when the patch is missing; a tarball without a
+# .git directory cannot be patched this way, so say so plainly rather than failing later with a
+# confusing "unknown option".
+if(SENDSPIN_ENABLE_TLS)
+    set(SENDSPIN_TLS_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/sendspin-cpp-tls.patch")
+    set(SENDSPIN_HOST_CMAKE "${CMAKE_CURRENT_SOURCE_DIR}/sendspin-cpp/cmake/host.cmake")
+    if(EXISTS "${SENDSPIN_HOST_CMAKE}")
+        file(READ "${SENDSPIN_HOST_CMAKE}" SENDSPIN_HOST_CMAKE_TEXT)
+        if(NOT SENDSPIN_HOST_CMAKE_TEXT MATCHES "SENDSPIN_ENABLE_TLS")
+            if(NOT EXISTS "${SENDSPIN_TLS_PATCH}")
+                message(FATAL_ERROR
+                    "SENDSPIN_ENABLE_TLS is ON but ${SENDSPIN_TLS_PATCH} is missing, so the "
+                    "submodule cannot be patched. Restore the patch file, or configure with "
+                    "-DSENDSPIN_ENABLE_TLS=OFF for a build without TLS.")
+            endif()
+            find_package(Git QUIET)
+            if(NOT GIT_FOUND)
+                message(FATAL_ERROR
+                    "SENDSPIN_ENABLE_TLS is ON but the sendspin-cpp submodule is not patched and "
+                    "git is unavailable to apply ${SENDSPIN_TLS_PATCH}. Install git, apply the "
+                    "patch by hand, or configure with -DSENDSPIN_ENABLE_TLS=OFF.")
+            endif()
+            message(STATUS "Applying TLS patch to the sendspin-cpp submodule")
+            execute_process(
+                COMMAND "${GIT_EXECUTABLE}" apply "${SENDSPIN_TLS_PATCH}"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/sendspin-cpp"
+                RESULT_VARIABLE SENDSPIN_PATCH_RESULT
+                ERROR_VARIABLE SENDSPIN_PATCH_ERROR)
+            if(NOT SENDSPIN_PATCH_RESULT EQUAL 0)
+                message(FATAL_ERROR
+                    "Failed to apply ${SENDSPIN_TLS_PATCH} to the sendspin-cpp submodule "
+                    "(git apply exited ${SENDSPIN_PATCH_RESULT}): ${SENDSPIN_PATCH_ERROR}\n"
+                    "The submodule is probably at a commit the patch does not apply to. Re-pin "
+                    "the patch to the recorded submodule commit, or configure with "
+                    "-DSENDSPIN_ENABLE_TLS=OFF.")
+            endif()
+        endif()
+    endif()
+endif()
 
 add_subdirectory(sendspin-cpp)
 

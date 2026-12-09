@@ -45,10 +45,25 @@ sendspin-client (0.6.0-1) unstable; urgency=medium
   * LIVENESS_TIMEOUT's library default drops from 60 s to 30 s (three maximum
     burst spacings); CONFIGURATION.md updated.
   * Refuse a wss:// or https:// CONNECT_URL at startup instead of failing at
-    connect time. sendspin-cpp's host build compiles IXWebSocket with TLS
-    off, so those schemes never worked; the client used to advertise them as
-    accepted aliases. CONFIGURATION.md now says so and points at terminating
-    TLS in a proxy in front of the server.
+    connect time, for a build without TLS. sendspin-cpp's host build compiles
+    IXWebSocket with TLS off, so those schemes never worked; the client used
+    to advertise them as accepted aliases. CONFIGURATION.md now says so and
+    points at terminating TLS in a proxy in front of the server.
+  * Build with TLS support, so wss:// works. sendspin-cpp's host build
+    hardcodes USE_TLS off, so the submodule carries a local patch
+    (patches/sendspin-cpp-tls.patch) turning it into a SENDSPIN_ENABLE_TLS
+    option that also publishes SENDSPIN_HAS_TLS to consumers; the patch is
+    not upstream yet, and CMake applies it at configure time when the
+    submodule does not already carry it. The client builds with it on by
+    default and verifies the server's certificate against the system root
+    store, with SSL_CERT_FILE to trust a private CA. libssl-dev is a new
+    Build-Depends and the packaged binary links libssl3. A build with
+    -DSENDSPIN_ENABLE_TLS=OFF keeps the startup refusal above.
+  * Depend on ca-certificates at runtime. The system root store it installs
+    is what a wss:// connection verifies the server against, and neither
+    libssl3 nor avahi-daemon pulls it in: it is Priority: important, unlike
+    libssl3's required, so a minimal target can lack it and then fail every
+    connection to a valid public server.
 
  -- TermeHansen <terme@hansen>  Wed, 09 Dec 2026 00:00:00 +0200
 
